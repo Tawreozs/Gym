@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#4caf50">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Workout</title>
+
+<style>
+
+body{background:#111;color:#fff;font-family:system-ui;margin:0;padding:16px}
+.app{max-width:860px;margin:auto}
+.card{background:#222;padding:14px;margin:10px 0;border-radius:10px;cursor:pointer}
+.hidden{display:none}
+.back{opacity:.7;cursor:pointer;margin-bottom:10px}
+.small{opacity:.6;font-size:13px}
+
+.exercise{margin:28px 0}
+.exercise-title{display:flex;justify-content:space-between;align-items:center}
+
+.labels{display:flex;gap:8px;font-size:12px;opacity:.6;margin-top:6px}
+.labels div{width:70px}
+.labels div:first-child{width:40px}
+
+.set{
+ display:flex;
+ gap:8px;
+ align-items:center;
+ margin:6px 0;
+ padding:4px;
+ border-radius:6px;
+}
+.set small{width:40px;font-size:12px;opacity:.6}
+.set input{
+ width:70px;
+ background:#222;
+ color:#fff;
+ border:none;
+ border-radius:6px;
+ padding:6px
+}
+.prev{width:80px;font-size:12px;opacity:.6}
+.btn{cursor:pointer;opacity:.7;margin-left:6px}
+
+.active-set{
+ outline:2px solid #4caf50;
+ background:#1b2a1b;
+}
+
+button{
+ width:100%;
+ padding:14px;
+ margin-top:14px;
+ background:#4caf50;
+ border:none;
+ border-radius:10px;
+ font-weight:bold
+}
+
+input[type=file]{width:100%;margin-top:10px}
+input[type=text]{
+ width:100%;
+ padding:8px;
+ background:#222;
+ color:#fff;
+ border:none;
+ border-radius:6px
+}
+</style>
+</head>
+
+<body>
+<div class="app">
+
+<!-- HOME -->
+<div id="home">
+ <h2>🏋️ Workout</h2>
+ <div id="lastInfo" class="small"></div>
+ <div class="card" onclick="openWorkout()">Начать тренировку</div>
+ <div class="card" onclick="openEditor()">⚙️ Редактор программ</div>
+ <div class="card" onclick="openBackup()">📦 Импорт / Экспорт</div>
+</div>
+
+<!-- TRAIN -->
+<div id="programs" class="hidden"></div>
+<div id="days" class="hidden"></div>
+<div id="dayView" class="hidden"></div>
+
+<!-- EDITOR -->
+<div id="editorPrograms" class="hidden"></div>
+<div id="editorDays" class="hidden"></div>
+<div id="editorExercises" class="hidden"></div>
+
+<!-- BACKUP -->
+<div id="backup" class="hidden"></div>
+
+</div>
+
+<script>
+/* ================= STORAGE ================= */
+const PKEY="programs";
+const HKEY="history";
+const DKEY="draft";
+
+/* ================= HELPERS ================= */
+const oneSet=()=>[{reps:8,weight:0}];
+const loadPrograms=()=>JSON.parse(localStorage.getItem(PKEY));
+const loadHistory=()=>JSON.parse(localStorage.getItem(HKEY));
+const saveHistory=h=>localStorage.setItem(HKEY,JSON.stringify(h));
+
+function getLastWorkout(pid,day){
+ return loadHistory()
+  .filter(x=>x.programId===pid&&x.day===day)
+  .sort((a,b)=>new Date(b.date)-new Date(a.date))[0]||null;
+}
+
+/* ================= INIT ================= */
+if(!localStorage.getItem(PKEY)){
+ localStorage.setItem(PKEY,JSON.stringify({
+ programs:[{
+  id:"split3",
+  name:"3-дневный сплит",
+  days:[
+   {day:1,group:"Спина / Бицепс",exercises:[
+    {name:"Подтягивания с весом"},
+    {name:"Горизонтальная тяга"},
+    {name:"Вертикальная тяга"},
+    {name:"Сгибания гантелей"},
+    {name:"Молотковые сгибания"}
+   ]},
+   {day:2,group:"Грудь / Трицепс",exercises:[
+    {name:"Жим лёжа"},
+    {name:"Incline жим"},
+    {name:"Бабочка"},
+    {name:"Брусья"},
+    {name:"Разгибания рук"}
+   ]},
+   {day:3,group:"Ноги / Плечи",exercises:[
+    {name:"Жим ногами"},
+    {name:"Гакк-присед"},
+    {name:"Разгибания ног"},
+    {name:"Махи в стороны"},
+    {name:"Пресс"}
+   ]}
+  ]
+ }]
+ }));
+}
+if(!localStorage.getItem(HKEY)) localStorage.setItem(HKEY,"[]");
+
+const data=loadPrograms();
+let program=null;
+let workout=null;
+let autosaveTimer=null;
+let current={ex:0,set:0};
+
+/* ================= UI ================= */
+function show(id){
+ ["home","programs","days","dayView","editorPrograms","editorDays","editorExercises","backup"]
+ .forEach(x=>document.getElementById(x).classList.add("hidden"));
+ document.getElementById(id).classList.remove("hidden");
+}
+
+/* ================= LAST WORKOUT ================= */
+function renderLastWorkout(){
+ const el=document.getElementById("lastInfo");
+ const h=loadHistory();
+ if(!h.length){
+  el.textContent="Последняя тренировка: —";
+  return;
+ }
+ const last=h[h.length-1];
+ const daysAgo=Math.floor((Date.now()-new Date(last.date))/86400000);
+ el.innerHTML=`Последняя тренировка:<br>
+ <b>${last.group}</b>
+ <div class="small">${daysAgo} дн. назад</div>`;
+}
+renderLastWorkout();
+
+/* ================= AUTOSAVE ================= */
+function autosave(){
+ clearTimeout(autosaveTimer);
+ autosaveTimer=setTimeout(()=>{
+  if(!workout)return;
+  workout.current=current;
+  localStorage.setItem(DKEY,JSON.stringify(workout));
+ },400);
+}
+
+/* ================= TRAIN ================= */
+function openWorkout(){
+ show("programs");
+ const el=document.getElementById("programs");
+ el.innerHTML=`<div class="back" onclick="show('home')">← Назад</div>`;
+ data.programs.forEach(p=>{
+  el.innerHTML+=`<div class="card" onclick="openDays('${p.id}')">${p.name}</div>`;
+ });
+}
+
+function openDays(id){
+ program=data.programs.find(p=>p.id===id);
+ show("days");
+ const el=document.getElementById("days");
+ el.innerHTML=`<div class="back" onclick="openWorkout()">← Назад</div>`;
+ program.days.forEach(d=>{
+  el.innerHTML+=`<div class="card" onclick="openDay(${d.day})">День ${d.day} — ${d.group}</div>`;
+ });
+}
+
+function openDay(day){
+ const tpl=program.days.find(d=>d.day===day);
+ const last=getLastWorkout(program.id,day);
+
+ workout=last
+  ? JSON.parse(JSON.stringify(last))
+  : {
+     programId:program.id,
+     day,
+     group:tpl.group,
+     exercises:tpl.exercises.map(e=>({name:e.name,sets:oneSet()}))
+    };
+
+ const draft=localStorage.getItem(DKEY);
+ if(draft){
+  const dr=JSON.parse(draft);
+  if(dr.programId===workout.programId&&dr.day===workout.day){
+   workout=dr;
+   current=dr.current||{ex:0,set:0};
+  }
+ }
+
+ show("dayView");
+ renderDay();
+}
+
+/* ================= UPDATE ================= */
+function updReps(ei,si,v){workout.exercises[ei].sets[si].reps=+v;autosave();}
+function updWeight(ei,si,v){workout.exercises[ei].sets[si].weight=+v;autosave();}
+
+function addSet(ei){
+ workout.exercises[ei].sets.push({reps:8,weight:0});
+ autosave();renderDay();
+}
+
+function delSet(ei,si){
+ workout.exercises[ei].sets.splice(si,1);
+ if(current.ex===ei&&current.set>=si) current.set=Math.max(0,current.set-1);
+ autosave();renderDay();
+}
+
+function setCurrent(ei,si){
+ current={ex:ei,set:si};
+ autosave();renderDay();
+}
+
+/* ================= RENDER ================= */
+function renderDay(){
+ const el=document.getElementById("dayView");
+ const prev=getLastWorkout(workout.programId,workout.day);
+
+ el.innerHTML=`<div class="back" onclick="openDays('${program.id}')">← Назад</div>
+ <h3>${workout.group}</h3>`;
+
+ workout.exercises.forEach((ex,ei)=>{
+  const p=prev?prev.exercises.find(e=>e.name===ex.name):null;
+
+  el.innerHTML+=`
+  <div class="exercise">
+   <div class="exercise-title">
+    <b>${ex.name}</b>
+    <span class="btn" onclick="showHistory('${ex.name}')">📜</span>
+   </div>
+   <div class="labels">
+    <div></div><div>повт</div><div>кг</div><div>было</div>
+   </div>
+  `;
+
+  ex.sets.forEach((s,si)=>{
+   el.innerHTML+=`
+   <div class="set ${current.ex===ei&&current.set===si?'active-set':''}">
+    <small>${si+1}</small>
+    <input value="${s.reps}" onchange="updReps(${ei},${si},this.value)">
+    <input value="${s.weight}" onchange="updWeight(${ei},${si},this.value)">
+    <div class="prev">${p&&p.sets[si]?`${p.sets[si].reps}×${p.sets[si].weight}`:"—"}</div>
+    <span class="btn" onclick="setCurrent(${ei},${si})">👉</span>
+    <span class="btn" onclick="delSet(${ei},${si})">🗑</span>
+   </div>`;
+  });
+
+  el.innerHTML+=`<div class="btn" onclick="addSet(${ei})">➕ подход</div></div>`;
+ });
+
+ el.innerHTML+=`<button onclick="saveWorkout()">💾 Сохранить тренировку</button>`;
+}
+
+/* ================= SAVE ================= */
+function saveWorkout(){
+ const h=loadHistory();
+ h.push({...JSON.parse(JSON.stringify(workout)),date:new Date().toISOString()});
+ saveHistory(h);
+ localStorage.removeItem(DKEY);
+ current={ex:0,set:0};
+ renderLastWorkout();
+ alert("Тренировка сохранена ✅");
+}
+
+/* ================= HISTORY ================= */
+function showHistory(name){
+ const h=loadHistory().filter(w=>w.exercises.some(e=>e.name===name)).reverse();
+ if(!h.length){alert("Истории нет");return;}
+ alert(h.map(w=>{
+  const e=w.exercises.find(e=>e.name===name);
+  return `${new Date(w.date).toLocaleDateString()} — ${w.group}\n`
+   + e.sets.map(s=>`${s.reps}×${s.weight}`).join(" / ");
+ }).join("\n\n"));
+}
+
+/* ================= EDITOR ================= */
+function openEditor(){
+ show("editorPrograms");
+ const el=document.getElementById("editorPrograms");
+ el.innerHTML=`<div class="back" onclick="show('home')">← Назад</div>`;
+ data.programs.forEach((p,pi)=>{
+  el.innerHTML+=`<div class="card" onclick="editProgram(${pi})">${p.name}</div>`;
+ });
+ el.innerHTML+=`<button onclick="addProgram()">➕ Программа</button>`;
+}
+
+function addProgram(){
+ const name=prompt("Название программы");
+ if(!name)return;
+ data.programs.push({id:Date.now()+"",name,days:[]});
+ localStorage.setItem(PKEY,JSON.stringify(data));
+ openEditor();
+}
+
+function editProgram(pi){
+ show("editorDays");
+ const p=data.programs[pi];
+ const el=document.getElementById("editorDays");
+ el.innerHTML=`<div class="back" onclick="openEditor()">← Назад</div><h3>${p.name}</h3>`;
+ p.days.forEach((d,di)=>{
+  el.innerHTML+=`<div class="card" onclick="editDay(${pi},${di})">День ${d.day} — ${d.group}</div>`;
+ });
+ el.innerHTML+=`<button onclick="addDay(${pi})">➕ День</button>`;
+}
+
+function addDay(pi){
+ const g=prompt("Группа мышц");
+ if(!g)return;
+ data.programs[pi].days.push({day:data.programs[pi].days.length+1,group:g,exercises:[]});
+ localStorage.setItem(PKEY,JSON.stringify(data));
+ editProgram(pi);
+}
+
+function editDay(pi,di){
+ show("editorExercises");
+ const d=data.programs[pi].days[di];
+ const el=document.getElementById("editorExercises");
+ el.innerHTML=`<div class="back" onclick="editProgram(${pi})">← Назад</div>
+ <input value="${d.group}" onchange="d.group=this.value;localStorage.setItem(PKEY,JSON.stringify(data))">`;
+ d.exercises.forEach((e,ei)=>{
+  el.innerHTML+=`
+  <div class="card">
+   ${e.name}
+   <span class="btn" onclick="renameExercise(${pi},${di},${ei})">✏️</span>
+   <span class="btn" onclick="deleteExercise(${pi},${di},${ei})">🗑</span>
+  </div>`;
+ });
+ el.innerHTML+=`<button onclick="addExercise(${pi},${di})">➕ Упражнение</button>`;
+}
+
+function addExercise(pi,di){
+ const n=prompt("Название упражнения");
+ if(!n)return;
+ data.programs[pi].days[di].exercises.push({name:n});
+ localStorage.setItem(PKEY,JSON.stringify(data));
+ editDay(pi,di);
+}
+
+function renameExercise(pi,di,ei){
+ const e=data.programs[pi].days[di].exercises[ei];
+ const n=prompt("Новое название",e.name);
+ if(!n)return;
+ e.name=n;
+ localStorage.setItem(PKEY,JSON.stringify(data));
+ editDay(pi,di);
+}
+
+function deleteExercise(pi,di,ei){
+ data.programs[pi].days[di].exercises.splice(ei,1);
+ localStorage.setItem(PKEY,JSON.stringify(data));
+ editDay(pi,di);
+}
+
+/* ================= BACKUP ================= */
+function openBackup(){
+ show("backup");
+ document.getElementById("backup").innerHTML=`
+ <div class="back" onclick="show('home')">← Назад</div>
+ <button onclick="downloadBackup()">⬇️ Скачать файл</button>
+ <input type="file" accept="application/json" onchange="uploadBackup(this)">
+ `;
+}
+
+function downloadBackup(){
+ const blob=new Blob([JSON.stringify({
+  programs:localStorage.getItem(PKEY),
+  history:localStorage.getItem(HKEY)
+ },null,2)],{type:"application/json"});
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(blob);
+ a.download=`workout-backup-${new Date().toISOString().slice(0,10)}.json`;
+ a.click();
+ URL.revokeObjectURL(a.href);
+}
+
+function uploadBackup(input){
+ const f=input.files[0];
+ if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{
+  try{
+   const d=JSON.parse(r.result);
+   localStorage.setItem(PKEY,d.programs);
+   localStorage.setItem(HKEY,d.history);
+   location.reload();
+  }catch{alert("Ошибка файла");}
+ };
+ r.readAsText(f);
+}
+</script>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js");
+}
+</script>
+</body>
+</html>
